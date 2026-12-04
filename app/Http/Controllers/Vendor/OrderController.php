@@ -29,18 +29,31 @@ class OrderController extends Controller
             return back()->with('warning', 'This order has already been acknowledged.');
         }
 
-        DB::transaction(function () use ($order, $vendor, $request) {
-            $order->forceFill(['status' => PoStatus::Acknowledged])->save();
+        $acknowledged = DB::transaction(function () use ($order, $vendor, $request) {
+            // Re-read under a row lock: the request may have been closed since this page loaded.
+            $locked = PurchaseOrder::query()->whereKey($order->getKey())->lockForUpdate()->first();
 
-            $pr = $order->purchaseRequisition;
+            if (! $locked || $locked->status !== PoStatus::Issued) {
+                return false;
+            }
+
+            $locked->forceFill(['status' => PoStatus::Acknowledged])->save();
+
+            $pr = $locked->purchaseRequisition;
             $pr?->statusHistory()->create([
                 'from_status' => $pr->status,
                 'to_status' => $pr->status,
                 'changed_by' => $request->user()->id,
-                'note' => "Purchase order {$order->po_number} acknowledged by {$vendor->name}",
+                'note' => "Purchase order {$locked->po_number} acknowledged by {$vendor->name}",
             ]);
             $pr?->touch();
+
+            return true;
         });
+
+        if (! $acknowledged) {
+            return back()->with('warning', 'This order can no longer be acknowledged. It has already been acknowledged or completed.');
+        }
 
         return back()->with('success', "Order {$order->po_number} acknowledged. Your procurement agent can see it on the request.");
     }

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\PoStatus;
 use App\Enums\PrPriority;
 use App\Enums\PrStatus;
 use App\Enums\UserRole;
@@ -146,7 +147,11 @@ class PurchaseRequisition extends Model
             }
 
             $this->save();
-
+            if ($to === PrStatus::Closed) {
+                $this->purchaseOrders()
+                    ->whereIn('status', [PoStatus::Issued->value, PoStatus::Acknowledged->value])
+                    ->update(['status' => PoStatus::Completed->value]);
+            }
             $this->statusHistory()->create([
                 'from_status' => $from,
                 'to_status' => $to,
