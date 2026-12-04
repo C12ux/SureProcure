@@ -121,13 +121,6 @@ class RequisitionController extends Controller
 
         $requisition->transitionTo($to, $request->user(), $data['note'] ?? null);
 
-        // Closing the request means the order was fulfilled.
-        if ($to === PrStatus::Closed) {
-            $requisition->purchaseOrders()
-                ->where('status', '!=', PoStatus::Cancelled->value)
-                ->update(['status' => PoStatus::Completed->value]);
-        }
-
         // Pulling a request back to revise it: the evaluation is no longer with the customer.
         if (in_array($to, [PrStatus::Sourcing, PrStatus::BidEvaluation], true)) {
             $evaluation = $requisition->bidEvaluation;
