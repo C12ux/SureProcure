@@ -2,31 +2,16 @@
 
 namespace Tests\Feature;
 
-use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class LandingPageTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_landing_page_lists_accredited_vendor_names_and_vendor_inquiry_form(): void
     {
-        // The production domain tables are provisioned through PostgreSQL SQL scripts.
-        Schema::create('organizations', function (Blueprint $table) {
-            $table->id();
-            $table->string('legal_name');
-            $table->string('trade_name')->nullable();
-            $table->string('email');
-            $table->softDeletes();
-        });
-        Schema::create('vendors', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('organization_id');
-            $table->string('accreditation_status');
-            $table->date('accreditation_expires_at')->nullable();
-            $table->softDeletes();
-        });
-
         $this->createVendor('Active Supply Inc.', 'Active Supply', 'accredited', today()->toDateString());
         $this->createVendor('Accredited Trading Inc.', null, 'accredited');
         $this->createVendor('DEMO | Fixture Inc.', 'Demo Fixture', 'accredited');
@@ -58,6 +43,7 @@ class LandingPageTest extends TestCase
     private function createVendor(string $legalName, ?string $tradeName, string $status, ?string $expiry = null, bool $deleted = false): void
     {
         $organization = DB::table('organizations')->insertGetId([
+            'type' => 'vendor',
             'legal_name' => $legalName,
             'trade_name' => $tradeName,
             'email' => 'private@vendor.test',
