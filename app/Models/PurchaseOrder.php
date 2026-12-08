@@ -27,14 +27,10 @@ class PurchaseOrder extends Model
             'issued_at' => 'datetime',
         ];
     }
-
-    protected static function booted(): void
+    
+    protected static function sequentialNumber(): array
     {
-        static::creating(function (self $po) {
-            if (empty($po->po_number)) {
-                $po->po_number = static::nextNumber('po_number', 'PO');
-            }
-        });
+        return ['po_number', 'PO'];
     }
 
     public function purchaseRequisition(): BelongsTo

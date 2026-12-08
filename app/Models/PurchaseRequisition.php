@@ -48,14 +48,13 @@ class PurchaseRequisition extends Model
         ];
     }
 
+    protected static function sequentialNumber(): array
+    {
+        return ['pr_number', 'PR'];
+    }
+
     protected static function booted(): void
     {
-        static::creating(function (self $pr) {
-            if (empty($pr->pr_number)) {
-                $pr->pr_number = static::nextNumber('pr_number', 'PR');
-            }
-        });
-
         // First history row: the PR's initial status.
         static::created(function (self $pr) {
             $pr->statusHistory()->create([
