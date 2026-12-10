@@ -9,6 +9,7 @@ use App\Models\ActivityLog;
 use App\Models\Category;
 use App\Models\Document;
 use App\Models\Vendor;
+use App\Support\DocumentStorage;
 use App\Support\VendorAccreditation;
 use App\Support\VendorOptions;
 use Illuminate\Http\RedirectResponse;
@@ -232,14 +233,22 @@ class AccreditationController extends Controller
 
         Storage::disk(Document::DISK)->putFileAs(dirname($path), $file, basename($path));
 
-        $vendor->documents()->create([
-            'type' => $type,
-            'original_name' => Str::limit($file->getClientOriginalName(), 250, ''),
-            'storage_path' => $path,
-            'mime_type' => $mime,
-            'size_bytes' => $size,
-            'uploaded_by' => $request->user()->id,
-        ]);
+        try {
+            $vendor->documents()->create([
+                'type' => $type,
+                'original_name' => Str::limit($file->getClientOriginalName(), 250, ''),
+                'storage_path' => $path,
+                'mime_type' => $mime,
+                'size_bytes' => $size,
+                'uploaded_by' => $request->user()->id,
+            ]);
+        } catch (\Throwable $e) {
+            // The record was not saved, so the file would be left in the bucket with nothing
+            // pointing to it. Remove it, or record the failed removal for the retry command.
+            DocumentStorage::delete($path);
+
+            throw $e;
+        }
 
         return redirect()->route('vendor.accreditation.documents')->with('success', 'File uploaded.');
     }

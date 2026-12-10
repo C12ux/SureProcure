@@ -54,7 +54,7 @@ class QuotationController extends Controller
             throw ValidationException::withMessages(['vendor_id' => 'This vendor already has a quotation on this request.']);
         }
 
-                // Remember the stored file so it can be removed if the database work fails afterwards.
+        // Remember the stored file so it can be removed if the database work fails afterwards.
         $storedPath = null;
 
         try {
