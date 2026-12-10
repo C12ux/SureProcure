@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Officer;
 
+use App\Support\DocumentStorage;
 use App\Enums\InvitationStatus;
 use App\Http\Controllers\Controller;
 use App\Models\BidEvaluation;
@@ -53,50 +54,63 @@ class QuotationController extends Controller
             throw ValidationException::withMessages(['vendor_id' => 'This vendor already has a quotation on this request.']);
         }
 
-        DB::transaction(function () use ($request, $requisition, $vendor, $data) {
-            $quotation = $requisition->quotations()->create([
-                'vendor_id' => $vendor->id,
-                'total_amount' => $data['total_amount'],
-                'currency' => $requisition->currency,
-                'lead_time_days' => $data['lead_time_days'] ?? null,
-                'valid_until' => $data['valid_until'] ?? null,
-                'payment_terms' => $data['payment_terms'] ?? null,
-                'delivery_terms' => $data['delivery_terms'] ?? null,
-                'notes' => $data['notes'] ?? null,
-                'submitted_by' => $request->user()->id,
-            ]);
+        // Remember the stored file so it can be removed if the database work fails afterwards.
+        $storedPath = null;
 
-            $requisition->invitations()->where('vendor_id', $vendor->id)->update([
-                'status' => InvitationStatus::Quoted->value,
-                'responded_at' => now(),
-            ]);
-
-            if ($file = $request->file('file')) {
-                Gate::authorize('upload', [Document::class, $quotation]);
-
-                $size = $file->getSize();
-                $mime = $file->getMimeType();
-                $path = 'quotations/'.$quotation->id.'/'.Str::uuid().'.'.($file->extension() ?: 'bin');
-
-                Storage::disk(Document::DISK)->putFileAs(dirname($path), $file, basename($path));
-
-                $quotation->documents()->create([
-                    'type' => 'quotation',
-                    'original_name' => Str::limit($file->getClientOriginalName(), 250, ''),
-                    'storage_path' => $path,
-                    'mime_type' => $mime,
-                    'size_bytes' => $size,
-                    'uploaded_by' => $request->user()->id,
+        try {
+            DB::transaction(function () use ($request, $requisition, $vendor, $data, &$storedPath) {
+                $quotation = $requisition->quotations()->create([
+                    'vendor_id' => $vendor->id,
+                    'total_amount' => $data['total_amount'],
+                    'currency' => $requisition->currency,
+                    'lead_time_days' => $data['lead_time_days'] ?? null,
+                    'valid_until' => $data['valid_until'] ?? null,
+                    'payment_terms' => $data['payment_terms'] ?? null,
+                    'delivery_terms' => $data['delivery_terms'] ?? null,
+                    'notes' => $data['notes'] ?? null,
+                    'submitted_by' => $request->user()->id,
                 ]);
+
+                $requisition->invitations()->where('vendor_id', $vendor->id)->update([
+                    'status' => InvitationStatus::Quoted->value,
+                    'responded_at' => now(),
+                ]);
+
+                if ($file = $request->file('file')) {
+                    Gate::authorize('upload', [Document::class, $quotation]);
+
+                    $size = $file->getSize();
+                    $mime = $file->getMimeType();
+                    $path = 'quotations/'.$quotation->id.'/'.Str::uuid().'.'.($file->extension() ?: 'bin');
+
+                    Storage::disk(Document::DISK)->putFileAs(dirname($path), $file, basename($path));
+                    $storedPath = $path;
+
+                    $quotation->documents()->create([
+                        'type' => 'quotation',
+                        'original_name' => Str::limit($file->getClientOriginalName(), 250, ''),
+                        'storage_path' => $path,
+                        'mime_type' => $mime,
+                        'size_bytes' => $size,
+                        'uploaded_by' => $request->user()->id,
+                    ]);
+                }
+
+                $requisition->statusHistory()->create([
+                    'from_status' => $requisition->status,
+                    'to_status' => $requisition->status,
+                    'changed_by' => $request->user()->id,
+                    'note' => "Quotation received from {$vendor->name}",
+                ]);
+            });
+        } catch (\Throwable $e) {
+            // The database changes were rolled back, but a file already in the bucket was not.
+            if ($storedPath !== null) {
+                DocumentStorage::delete($storedPath);
             }
 
-            $requisition->statusHistory()->create([
-                'from_status' => $requisition->status,
-                'to_status' => $requisition->status,
-                'changed_by' => $request->user()->id,
-                'note' => "Quotation received from {$vendor->name}",
-            ]);
-        });
+            throw $e;
+        }
 
         return back()->with('success', 'Quotation recorded.');
     }
@@ -105,17 +119,14 @@ class QuotationController extends Controller
     {
         Gate::authorize('delete', $quotation);
 
-        DB::transaction(function () use ($quotation) {
+        $documents = $quotation->documents;
+
+        DB::transaction(function () use ($quotation, $documents) {
             // The evaluation must not point at a quotation that no longer exists.
             BidEvaluation::where('recommended_quotation_id', $quotation->id)->update(['recommended_quotation_id' => null]);
 
-            foreach ($quotation->documents as $document) {
-                try {
-                    Storage::disk(Document::DISK)->delete($document->storage_path);
-                } catch (\Throwable $e) {
-                    report($e);
-                }
-                $document->delete();
+            foreach ($documents as $document) {
+                $document->delete(); // soft delete keeps the record
             }
 
             $quotation->purchaseRequisition->invitations()
@@ -124,6 +135,19 @@ class QuotationController extends Controller
 
             $quotation->delete();
         });
+
+        // Remove the stored files only after the database changes are committed, so a
+        // rolled-back deletion never leaves records pointing at missing files.
+        $leftOver = 0;
+        foreach ($documents as $document) {
+            if (! DocumentStorage::delete($document->storage_path, $document)) {
+                $leftOver++;
+            }
+        }
+
+        if ($leftOver > 0) {
+            return back()->with('warning', 'Quotation removed. Some stored files could not be deleted right now and have been logged for clean-up.');
+        }
 
         return back()->with('success', 'Quotation removed.');
     }

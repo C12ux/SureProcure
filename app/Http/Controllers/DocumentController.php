@@ -4,10 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Document;
 use App\Models\Vendor;
+use App\Support\DocumentStorage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Storage;
 
 /**
  * Files live in a private bucket. Nobody gets a permanent link: access is checked
@@ -32,13 +32,11 @@ class DocumentController extends Controller
             Gate::authorize('update', $parent);
         }
 
-        try {
-            Storage::disk(Document::DISK)->delete($document->storage_path);
-        } catch (\Throwable $e) {
-            report($e);
-        }
-
         $document->delete(); // soft delete keeps the record
+
+        if (! DocumentStorage::delete($document->storage_path, $document)) {
+            return back()->with('warning', 'File removed from your list. The stored copy could not be deleted right now and has been logged for clean-up.');
+        }
 
         return back()->with('success', 'File removed.');
     }
