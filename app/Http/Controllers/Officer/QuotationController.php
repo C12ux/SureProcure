@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Officer;
 
+use App\Support\DocumentStorage;
 use App\Enums\InvitationStatus;
 use App\Http\Controllers\Controller;
 use App\Models\BidEvaluation;
@@ -105,17 +106,14 @@ class QuotationController extends Controller
     {
         Gate::authorize('delete', $quotation);
 
-        DB::transaction(function () use ($quotation) {
+        $documents = $quotation->documents;
+
+        DB::transaction(function () use ($quotation, $documents) {
             // The evaluation must not point at a quotation that no longer exists.
             BidEvaluation::where('recommended_quotation_id', $quotation->id)->update(['recommended_quotation_id' => null]);
 
-            foreach ($quotation->documents as $document) {
-                try {
-                    Storage::disk(Document::DISK)->delete($document->storage_path);
-                } catch (\Throwable $e) {
-                    report($e);
-                }
-                $document->delete();
+            foreach ($documents as $document) {
+                $document->delete(); // soft delete keeps the record
             }
 
             $quotation->purchaseRequisition->invitations()
@@ -124,6 +122,19 @@ class QuotationController extends Controller
 
             $quotation->delete();
         });
+
+        // Remove the stored files only after the database changes are committed, so a
+        // rolled-back deletion never leaves records pointing at missing files.
+        $leftOver = 0;
+        foreach ($documents as $document) {
+            if (! DocumentStorage::delete($document->storage_path, $document)) {
+                $leftOver++;
+            }
+        }
+
+        if ($leftOver > 0) {
+            return back()->with('warning', 'Quotation removed. Some stored files could not be deleted right now and have been logged for clean-up.');
+        }
 
         return back()->with('success', 'Quotation removed.');
     }
