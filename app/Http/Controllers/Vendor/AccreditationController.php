@@ -12,6 +12,7 @@ use App\Models\Vendor;
 use App\Support\DocumentStorage;
 use App\Support\VendorAccreditation;
 use App\Support\VendorOptions;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -45,7 +46,8 @@ class AccreditationController extends Controller
 
     public function company(Request $request): View
     {
-        $vendor = $this->editable($request)->load(['organization', 'categories', 'clients']);
+        $vendor = $this->viewable($request)->load(['organization', 'categories', 'clients']);
+        $canEdit = Gate::allows('update', $vendor);
 
         $clients = old('clients', $vendor->clients->map(fn ($c) => [
             'client_name' => $c->client_name,
@@ -54,6 +56,8 @@ class AccreditationController extends Controller
 
         return view('vendor.accreditation.company', [
             'vendor' => $vendor,
+            'canEdit' => $canEdit,
+            'lockReason' => $canEdit ? null : $this->whyNotEditable($vendor),
             'organization' => $vendor->organization,
             'categories' => Category::active()->orderBy('name')->get(),
             'selectedCategories' => collect(old('category_ids', $vendor->categories->pluck('id')->all()))->map(fn ($id) => (int) $id)->all(),
@@ -119,13 +123,16 @@ class AccreditationController extends Controller
 
     public function capability(Request $request): View
     {
-        $vendor = $this->editable($request)->load('certifications');
+        $vendor = $this->viewable($request)->load('certifications');
+        $canEdit = Gate::allows('update', $vendor);
 
         $industries = $vendor->industries_served ?? [];
         $certNames = $vendor->certifications->pluck('name')->all();
 
         return view('vendor.accreditation.capability', [
             'vendor' => $vendor,
+            'canEdit' => $canEdit,
+            'lockReason' => $canEdit ? null : $this->whyNotEditable($vendor),
             'industryOptions' => VendorOptions::INDUSTRIES,
             'selectedIndustries' => old('industries', array_values(array_intersect($industries, VendorOptions::INDUSTRIES))),
             'industryOther' => old('industry_other', implode(', ', array_diff($industries, VendorOptions::INDUSTRIES))),
@@ -290,12 +297,39 @@ class AccreditationController extends Controller
             ?? abort(403, 'Your account is not linked to a vendor company.');
     }
 
-    /** The vendor, after checking that this user may edit the application right now. */
+    /** The vendor, for pages any member may open. Editing is decided separately. */
+    private function viewable(Request $request): Vendor
+    {
+        $vendor = $this->vendor($request);
+        Gate::authorize('view', $vendor);
+
+        return $vendor;
+    }
+
+    /**
+     * The vendor, after checking that this user may edit the application right now.
+     * A member who may not is sent back to the overview with the reason, not a blank 403.
+     */
     private function editable(Request $request): Vendor
     {
         $vendor = $this->vendor($request);
-        Gate::authorize('update', $vendor);
+        Gate::authorize('view', $vendor);
+
+        if (Gate::denies('update', $vendor)) {
+            throw new HttpResponseException(
+                redirect()->route('vendor.accreditation.show')->with('warning', $this->whyNotEditable($vendor))
+            );
+        }
 
         return $vendor;
+    }
+
+    private function whyNotEditable(Vendor $vendor): string
+    {
+        if (! in_array($vendor->accreditation_status, [AccreditationStatus::Pending, AccreditationStatus::Rejected], true)) {
+            return 'Your application is locked and cannot be edited right now. Contact SureProcure if something needs to change.';
+        }
+
+        return 'Only the company owner or an approver can edit the application.';
     }
 }
