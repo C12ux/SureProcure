@@ -13,6 +13,14 @@
         @csrf
         @method('PUT')
 
+        @unless ($canEdit)
+            <div class="app-card" role="status">
+                <p class="text-sm">This page is read-only. {{ $lockReason }}</p>
+            </div>
+        @endunless
+
+        <fieldset @disabled(! $canEdit) class="min-w-0 space-y-6 border-0 p-0">
+
         {{-- G. Experience and operations --}}
         <section class="app-card space-y-5">
             <h2 class="app-card-title">Experience and operations</h2>
@@ -104,9 +112,13 @@
             </div>
         </section>
 
-        <div class="flex flex-wrap items-center gap-3">
-            <button type="submit" class="btn btn-lg btn-solid">Save</button>
-            <a href="{{ route('vendor.accreditation.show') }}" class="auth-link ml-2 text-sm">Cancel</a>
-        </div>
+        </fieldset>
+
+        @if ($canEdit)
+            <div class="flex flex-wrap items-center gap-3">
+                <button type="submit" class="btn btn-lg btn-solid">Save</button>
+                <a href="{{ route('vendor.accreditation.show') }}" class="auth-link ml-2 text-sm">Cancel</a>
+            </div>
+        @endif
     </form>
 </x-app-layout>
